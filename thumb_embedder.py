@@ -1,125 +1,16 @@
 import csv
 import datetime
-import json
-import os
-import shutil
-import subprocess
-import tempfile
+import sys
 import threading
 import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-VIDEO_EXTS = {".mp4", ".m4v", ".mov"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-SPLIT_TOKEN = " - frame at "
+from core import check_attached_pic, embed_thumbnail, find_tool, match_images, output_names, same_path
+from player import PlayerWindow
 
-
-def find_tool(name: str) -> str | None:
-    return shutil.which(name)
-
-
-def match_images(video_dir: Path, image_dir: Path) -> list[dict]:
-    videos = sorted(
-        [p for p in video_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS],
-        key=lambda p: p.name.lower(),
-    )
-    images = sorted(
-        [p for p in image_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS],
-        key=lambda p: p.name.lower(),
-    )
-
-    # 画像名を「 - frame at 」で分割し、左側（動画の拡張子なし名）でグルーピング
-    grouped: dict[str, list[Path]] = {}
-    for img in images:
-        stem = img.stem
-        if SPLIT_TOKEN not in stem:
-            continue
-        left, _right = stem.split(SPLIT_TOKEN, 1)
-        grouped.setdefault(left, []).append(img)
-
-    rows = []
-    for vid in videos:
-        candidates = grouped.get(vid.stem, [])
-        if len(candidates) == 1:
-            status = "OK"
-            selected = candidates[0]
-        elif len(candidates) > 1:
-            status = "複数件"
-            selected = candidates[0]
-        else:
-            status = "0件"
-            selected = None
-
-        rows.append(
-            {
-                "video": vid,
-                "candidates": candidates,
-                "selected": selected,
-                "status": status,
-                "result": "",
-                "attached_pic": "",
-            }
-        )
-    return rows
-
-
-def embed_thumbnail(ffmpeg_path: str, video_path: Path, image_path: Path, out_path: Path) -> tuple[bool, str]:
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_name = tempfile.mkstemp(suffix=out_path.suffix, dir=str(out_path.parent))
-    os.close(tmp_fd)
-    tmp_path = Path(tmp_name)
-
-    cmd = [
-        ffmpeg_path,
-        "-y",
-        "-i",
-        str(video_path),
-        "-i",
-        str(image_path),
-        "-map",
-        "0",
-        "-map",
-        "1",
-        "-c",
-        "copy",
-        "-disposition:v:1",
-        "attached_pic",
-        str(tmp_path),
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size == 0:
-        tmp_path.unlink(missing_ok=True)
-        err_tail = (proc.stderr or "").strip().splitlines()[-1:] or ["ffmpeg failed"]
-        return False, err_tail[0]
-
-    tmp_path.replace(out_path)
-    return True, "OK"
-
-
-def check_attached_pic(ffprobe_path: str, file_path: Path) -> str:
-    cmd = [
-        ffprobe_path,
-        "-v",
-        "error",
-        "-select_streams",
-        "v",
-        "-show_entries",
-        "stream_disposition=attached_pic",
-        "-of",
-        "json",
-        str(file_path),
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0:
-        return "確認失敗"
-    try:
-        data = json.loads(proc.stdout or "{}")
-        streams = data.get("streams", [])
-        found = any(int(s.get("disposition", {}).get("attached_pic", 0)) == 1 for s in streams)
-        return "あり" if found else "なし"
-    except Exception:
-        return "確認失敗"
+ERROR_LOG = Path.home() / "thumb_embedder_error.log"
 
 
 class App(tk.Tk):
@@ -137,6 +28,12 @@ class App(tk.Tk):
 
         self._build_ui()
         self._check_tools_on_start()
+
+    def report_callback_exception(self, exc, value, tb) -> None:
+        # exe / pythonw ではエラーが画面に出ないので、ファイルに残して知らせる
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            traceback.print_exception(exc, value, tb, file=f)
+        messagebox.showerror("エラー", f"{value}\n\n詳細: {ERROR_LOG}")
 
     def _build_ui(self) -> None:
         pad = {"padx": 8, "pady": 4}
@@ -156,6 +53,7 @@ class App(tk.Tk):
         )
         ttk.Button(frm_opts, text="1. 照合して確認", command=self.on_scan).pack(side="left", padx=6)
         ttk.Button(frm_opts, text="選択行の画像を選ぶ", command=self.on_pick_image).pack(side="left", padx=6)
+        ttk.Button(frm_opts, text="再生して場面を選ぶ", command=self.on_play).pack(side="left", padx=6)
         self.btn_run = ttk.Button(frm_opts, text="2. 埋め込み実行", command=self.on_run)
         self.btn_run.pack(side="right", padx=6)
 
@@ -173,6 +71,7 @@ class App(tk.Tk):
         self.tree.column("result", width=160)
         self.tree.column("attached_pic", width=100, anchor="center")
         self.tree.pack(fill="both", expand=True, padx=10, pady=8)
+        self.tree.bind("<Double-1>", self._on_double_click)
 
         frm_status = ttk.Frame(self)
         frm_status.pack(fill="x", padx=10, pady=(0, 10))
@@ -201,10 +100,46 @@ class App(tk.Tk):
                 f"PATH上に次が見つかりません: {', '.join(missing)}\nターミナルを再起動してからお試しください。",
             )
 
+    def _on_double_click(self, event) -> None:
+        if self.tree.identify_row(event.y):
+            self.on_play()
+
+    def on_play(self) -> None:
+        if self.running:
+            return
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("案内", "先に照合して、一覧から行を1つ選択してください。")
+            return
+        row = self.rows[int(sel[0])]
+        image_dir = Path(self.image_dir.get().strip())
+        ffmpeg_path, ffprobe_path = find_tool("ffmpeg"), find_tool("ffprobe")
+        if not ffmpeg_path or not ffprobe_path:
+            messagebox.showerror("エラー", "ffmpeg または ffprobe が見つかりません。")
+            return
+        if not self.image_dir.get().strip() or not image_dir.is_dir():
+            messagebox.showerror("入力エラー", "画像の保存先になる画像フォルダを指定してください。")
+            return
+
+        def captured(path: Path) -> None:
+            row["candidates"].append(path)
+            row["selected"] = path
+            row["status"] = "OK（手動選択）"
+            self._refresh_tree()
+            self.tree.selection_set(sel[0])
+
+        try:
+            PlayerWindow(self, ffmpeg_path, ffprobe_path, row["video"], image_dir, captured)
+        except (OSError, RuntimeError) as e:
+            messagebox.showerror("再生できません", str(e))
+
     def on_scan(self) -> None:
+        if self.running:
+            return
         v_dir = Path(self.video_dir.get().strip())
         i_dir = Path(self.image_dir.get().strip())
-        if not v_dir.is_dir() or not i_dir.is_dir():
+        if (not self.video_dir.get().strip() or not self.image_dir.get().strip()
+                or not v_dir.is_dir() or not i_dir.is_dir()):
             messagebox.showerror("入力エラー", "動画フォルダと画像フォルダを正しく指定してください。")
             return
 
@@ -219,6 +154,7 @@ class App(tk.Tk):
         )
 
     def _refresh_tree(self) -> None:
+        selected = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         for idx, r in enumerate(self.rows):
             img_name = r["selected"].name if r["selected"] else "(なし)"
@@ -230,8 +166,13 @@ class App(tk.Tk):
                 iid=str(idx),
                 values=(r["video"].name, r["status"], img_name, r["result"], r["attached_pic"]),
             )
+        keep = [i for i in selected if self.tree.exists(i)]
+        if keep:
+            self.tree.selection_set(keep)
 
     def on_pick_image(self) -> None:
+        if self.running:
+            return
         sel = self.tree.selection()
         if not sel:
             messagebox.showinfo("案内", "一覧から行を1つ選択してください。")
@@ -284,6 +225,9 @@ class App(tk.Tk):
             return
 
         out_dir = Path(out_str)
+        if any(same_path(out_dir, r["video"].parent) for r in self.rows):
+            messagebox.showerror("入力エラー", "元動画を守るため、出力先は動画フォルダと別にしてください。")
+            return
         skip_existing = self.skip_existing.get()
         self.running = True
         self.btn_run.config(state="disabled")
@@ -296,64 +240,71 @@ class App(tk.Tk):
         ).start()
 
     def _worker(self, out_dir: Path, skip_existing: bool, ffmpeg_path: str, ffprobe_path: str) -> None:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        log_rows = []
+        log_path = None
+        error = ""
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            names = output_names([r["video"] for r in self.rows])
+            log_rows = []
 
-        for idx, r in enumerate(self.rows, start=1):
-            vid: Path = r["video"]
-            img: Path | None = r["selected"]
-            out_path = out_dir / vid.name
+            for idx, r in enumerate(self.rows, start=1):
+                vid: Path = r["video"]
+                img: Path | None = r["selected"]
+                out_path = out_dir / names[vid]
+                try:
+                    if img is None:
+                        r["result"], r["attached_pic"] = "スキップ（画像0件）", "-"
+                    elif skip_existing and out_path.exists():
+                        r["result"] = "スキップ（既存）"
+                        r["attached_pic"] = check_attached_pic(ffprobe_path, out_path)
+                    else:
+                        ok, msg = embed_thumbnail(ffmpeg_path, ffprobe_path, vid, img, out_path)
+                        r["result"] = "完了" if ok else f"失敗: {msg}"
+                        r["attached_pic"] = check_attached_pic(ffprobe_path, out_path) if ok else "-"
+                except Exception as e:  # 1件の失敗で全体を止めない
+                    r["result"], r["attached_pic"] = f"失敗: {e}", "-"
 
-            if r["status"] == "0件" or img is None:
-                r["result"] = "スキップ（画像0件）"
-                r["attached_pic"] = "-"
-            elif skip_existing and out_path.exists():
-                r["result"] = "スキップ（既存）"
-                r["attached_pic"] = check_attached_pic(ffprobe_path, out_path)
-            else:
-                ok, msg = embed_thumbnail(ffmpeg_path, vid, img, out_path)
-                if ok:
-                    r["result"] = "完了"
-                    r["attached_pic"] = check_attached_pic(ffprobe_path, out_path)
-                else:
-                    r["result"] = f"失敗: {msg}"
-                    r["attached_pic"] = "確認失敗"
-
-            log_rows.append(
-                {
+                log_rows.append({
                     "video": vid.name,
                     "status": r["status"],
                     "image": img.name if img else "",
                     "result": r["result"],
                     "attached_pic": r["attached_pic"],
                     "output": str(out_path),
-                }
-            )
-            self.after(0, self._on_progress, idx, f"処理中 ({idx}/{len(self.rows)}): {vid.name}")
+                })
+                self.after(0, self._on_progress, idx, f"処理中 ({idx}/{len(self.rows)}): {vid.name}")
 
-        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_path = out_dir / f"embed_log_{ts}.csv"
-        with log_path.open("w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(
-                f, fieldnames=["video", "status", "image", "result", "attached_pic", "output"]
-            )
-            writer.writeheader()
-            writer.writerows(log_rows)
-
-        self.after(0, self._on_done, log_path)
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            log_path = out_dir / f"embed_log_{ts}.csv"
+            with log_path.open("w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(
+                    f, fieldnames=["video", "status", "image", "result", "attached_pic", "output"]
+                )
+                writer.writeheader()
+                writer.writerows(log_rows)
+        except Exception as e:
+            log_path, error = None, str(e)
+        finally:
+            self.after(0, self._on_done, log_path, error)
 
     def _on_progress(self, value: int, text: str) -> None:
         self.progress.config(value=value)
         self.lbl_status.config(text=text)
         self._refresh_tree()
 
-    def _on_done(self, log_path: Path) -> None:
+    def _on_done(self, log_path: Path | None, error: str) -> None:
         self.running = False
         self.btn_run.config(state="normal")
         self._refresh_tree()
+        if log_path is None:
+            self.lbl_status.config(text="中断しました")
+            messagebox.showerror("エラー", f"処理を完了できませんでした。\n{error}")
+            return
         self.lbl_status.config(text=f"完了 — ログ保存: {log_path.name}")
         messagebox.showinfo("完了", f"処理が終わりました。\nログ: {log_path}")
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:  # ビルドした exe が部品を読み込めるかの確認用
+        sys.exit(0)
     App().mainloop()

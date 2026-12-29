@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+# 実際の動画・画像・実行ログは公開しない(ログにはPC内のパスが残る)
+*.mp4
+*.m4v
+*.mov
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.csv
+*.log
+.env

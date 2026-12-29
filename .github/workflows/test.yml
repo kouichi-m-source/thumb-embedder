@@ -1,0 +1,26 @@
+name: test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller==6.22.3
+      - run: choco install ffmpeg -y --no-progress
+      - run: python -m unittest discover -s tests -t . -v
+      # exe が起動して部品を読み込めるかだけ確認する(配布はしない)
+      - run: python build.py
+      - shell: pwsh
+        run: |
+          $p = Start-Process dist/thumb-embedder.exe -ArgumentList '--selftest' -Wait -PassThru
+          exit $p.ExitCode

@@ -1,0 +1,151 @@
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")  # 音声機器がない環境でも動かす
+
+from PIL import Image
+
+import core
+
+FFMPEG = core.find_tool("ffmpeg")
+FFPROBE = core.find_tool("ffprobe")
+
+
+def make(*args):
+    subprocess.run([FFMPEG, "-v", "error", "-y", *map(str, args)], check=True)
+
+
+class CoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.video = self.dir / "動画 テスト.mp4"
+        make("-f", "lavfi", "-i", "testsrc=d=4:s=322x240:r=30", "-f", "lavfi", "-i", "sine=d=4",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", self.video)
+        self.red = self.picture("red.jpg", "red")
+        self.blue = self.picture("blue.webp", "blue")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def picture(self, name, color):
+        path = self.dir / name
+        Image.new("RGB", (160, 120), color).save(path)
+        return path
+
+    def embed(self, video, image, out):
+        ok, message = core.embed_thumbnail(FFMPEG, FFPROBE, video, image, out)
+        self.assertTrue(ok, message)
+        return core.probe(FFPROBE, out)["streams"]
+
+    def cover_color(self, video):
+        out = self.dir / "cover.png"
+        index = next(s["index"] for s in core.probe(FFPROBE, video)["streams"] if core.is_cover(s))
+        make("-i", video, "-map", f"0:{index}", "-frames:v", "1", out)
+        with Image.open(out) as im:
+            return im.convert("RGB").getpixel((5, 5))
+
+    def test_replaces_old_thumbnail_and_accepts_webp(self):
+        once, twice = self.dir / "once.mp4", self.dir / "twice.mp4"
+        self.embed(self.video, self.red, once)
+        streams = self.embed(once, self.blue, twice)
+        self.assertEqual(sum(s["codec_type"] == "video" for s in streams), 2)
+        self.assertEqual(sum(core.is_cover(s) for s in streams), 1)
+        r, _g, b = self.cover_color(twice)
+        self.assertTrue(b > 200 and r < 60)
+
+    def test_mov_becomes_mp4_with_thumbnail(self):
+        mov = self.dir / "clip.mov"
+        make("-i", self.video, "-c:v", "copy", "-c:a", "pcm_s16le", "-timecode", "00:00:00:00", mov)
+        out = self.dir / "out" / core.output_names([mov])[mov]
+        streams = self.embed(mov, self.red, out)
+        self.assertEqual(out.name, "clip.mp4")
+        self.assertIn("aac", [s.get("codec_name") for s in streams])
+        self.assertEqual(core.check_attached_pic(FFPROBE, out), "あり")
+
+    def test_source_is_never_overwritten(self):
+        before = self.video.read_bytes()
+        ok, _ = core.embed_thumbnail(FFMPEG, FFPROBE, self.video, self.red, self.video)
+        self.assertFalse(ok)
+        self.assertEqual(self.video.read_bytes(), before)
+
+    def test_output_names_do_not_collide(self):
+        videos = [Path("a.mov"), Path("A.mp4"), Path("a_mov.mp4")]
+        names = core.output_names(videos)
+        self.assertEqual(len({n.lower() for n in names.values()}), 3)
+
+    def test_capture_matches_video(self):
+        info = core.video_info(FFPROBE, self.video)
+        path = core.capture_path(self.dir, self.video, 1.5)
+        core.extract_frame(FFMPEG, self.video, 1.5, info["frame"], path)
+        self.assertEqual(path.name, "動画 テスト - frame at 0m01s500.jpg")
+        row = core.match_images(self.dir, self.dir)[0]
+        self.assertEqual(row["selected"], path)
+        self.assertNotEqual(core.capture_path(self.dir, self.video, 1.5), path)
+
+    def test_rotated_video(self):
+        rotated = self.dir / "rotated.mp4"
+        make("-display_rotation", "90", "-i", self.video, "-c", "copy", rotated)
+        info = core.video_info(FFPROBE, rotated)
+        self.assertEqual((info["width"], info["height"]), (240, 322))
+        shot = self.dir / "shot.jpg"
+        core.extract_frame(FFMPEG, rotated, 1.0, info["frame"], shot)
+        with Image.open(shot) as im:
+            self.assertEqual(im.size, (240, 322))
+
+
+class PlayerTest(unittest.TestCase):
+    """再生画面を実際に開いて操作する。"""
+
+    def test_play_pause_seek_capture(self):
+        import tkinter as tk
+
+        from player import PlayerWindow
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            video = folder / "v.mp4"
+            make("-f", "lavfi", "-i", "testsrc=d=6:s=322x240:r=30", "-f", "lavfi", "-i", "sine=d=6",
+                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", video)
+            root = tk.Tk()
+            saved = []
+            window = PlayerWindow(root, FFMPEG, FFPROBE, video, folder, saved.append)
+
+            def wait(seconds):
+                end = time.time() + seconds
+                while time.time() < end:
+                    root.update()
+                    time.sleep(0.005)
+
+            wait(1.5)
+            self.assertGreater(window.position, 0.5)
+            window.toggle()  # 停止
+            stopped = window.position
+            window.step(window.info["frame"])
+            wait(0.5)
+            self.assertAlmostEqual(window.position, stopped + 1 / 30, places=2)
+            window.step(2.0)
+            window.capture()
+            self.assertTrue(saved and saved[0].exists())
+            target = window.position
+            window.toggle()  # 再開
+            wait(1.0)
+            self.assertTrue(target - 0.1 < window.position < target + 2.0, (target, window.position))
+            window.step(5)  # 末尾近くへ
+            end = time.time() + 8  # 末尾の判定には少し時間がかかることがある
+            while window.playing and time.time() < end:
+                wait(0.1)
+            self.assertFalse(window.playing)
+            window.toggle()  # 先頭から再生し直す
+            wait(1.0)
+            self.assertLess(window.position, 2.0)
+            window.destroy()
+            root.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
