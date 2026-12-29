@@ -14,7 +14,7 @@ New-Item -ItemType Directory SDL2/bin, SDL2/include/SDL2 | Out-Null
 Copy-Item SDL2/lib/x64/*.dll SDL2/bin
 Copy-Item SDL2/lib/x64/*.lib SDL2/lib
 Copy-Item SDL2/include/*.h SDL2/include/SDL2
-Copy-Item SDL2/COPYING.txt licenses/SDL2-zlib.txt
+Copy-Item SDL2/LICENSE.txt licenses/SDL2-zlib.txt
 
 git clone -q --depth 1 -b $v.FFPYPLAYER_TAG -c core.autocrlf=false https://github.com/matham/ffpyplayer
 git -C ffpyplayer archive --format=tar.gz -o "$Work/sources/ffpyplayer-$($v.FFPYPLAYER_TAG).tar.gz" HEAD
