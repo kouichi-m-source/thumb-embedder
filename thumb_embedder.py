@@ -305,6 +305,8 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
-    if "--selftest" in sys.argv:  # ビルドした exe が部品を読み込めるかの確認用
-        sys.exit(0)
+    if "--selftest" in sys.argv:  # ビルドした exe が単体で動くかの確認用
+        from selftest import selftest
+
+        sys.exit(selftest(ERROR_LOG))
     App().mainloop()
