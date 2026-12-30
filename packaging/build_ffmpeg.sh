@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MSYS2 (MINGW64) で、GPL 部分を含まない FFmpeg を作る。
+# MSYS2 (UCRT64) で、GPL 部分を含まない FFmpeg を作る。
 # 使い方: build_ffmpeg.sh <作業フォルダ>
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -16,7 +16,7 @@ meson setup dav1d/build dav1d --prefix="$work/deps" --libdir=lib --default-libra
 ninja -C dav1d/build install
 
 cd ffmpeg-src
-PKG_CONFIG_PATH="$work/deps/lib/pkgconfig:/mingw64/lib/pkgconfig" ./configure \
+PKG_CONFIG_PATH="$work/deps/lib/pkgconfig:$MINGW_PREFIX/lib/pkgconfig" ./configure \
   --prefix="$work/ffmpeg" --arch=x86_64 --target-os=mingw32 \
   --enable-shared --disable-static --disable-autodetect --disable-network \
   --disable-doc --disable-debug --disable-ffplay \
@@ -44,7 +44,5 @@ fi
 git -C dav1d archive --format=tar.gz -o "$work/sources/dav1d-$DAV1D_TAG.tar.gz" HEAD
 cp dav1d/COPYING "$work/licenses/dav1d-BSD.txt"
 for name in zlib winpthreads; do
-  if [ -d "/mingw64/share/licenses/$name" ]; then
-    cp -r "/mingw64/share/licenses/$name" "$work/licenses/$name"
-  fi
+  cp -r "$MINGW_PREFIX/share/licenses/$name" "$work/licenses/$name"
 done

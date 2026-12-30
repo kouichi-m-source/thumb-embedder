@@ -30,6 +30,12 @@ python -m pip wheel ./ffpyplayer --no-deps --no-build-isolation -w wheels
 python -m pip install (Get-ChildItem wheels/*.whl).FullName --no-deps
 
 Copy-Item (python -c "import sys, pathlib; print(pathlib.Path(sys.base_prefix, 'LICENSE.txt'))") licenses/Python.txt
+# Windows 版 Python の LICENSE.txt には Tcl/Tk と Microsoft ランタイムの条件も含まれる。欠けたら止める
+foreach ($word in "Microsoft Distributable Code", "Tcl", "Tk") {
+    if (-not (Select-String -Path licenses/Python.txt -SimpleMatch -CaseSensitive $word -Quiet)) {
+        throw "licenses/Python.txt に $word の記載がありません"
+    }
+}
 $dist = python -c "import importlib.metadata as m; print(m.distribution('pillow').locate_file(''))"
 Get-ChildItem "$dist/pillow-*.dist-info" -Recurse -Filter LICENSE* | Select-Object -First 1 |
     Copy-Item -Destination licenses/Pillow.txt

@@ -1,8 +1,13 @@
 name: build
 on:
   push:
-    branches: [main, lgpl-build]
+    branches: [main, release-prep]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 下書きリリースの版名(main で実行したときだけ作る)
+        required: true
+        default: V1.0.0
 permissions:
   contents: read
 jobs:
@@ -19,11 +24,11 @@ jobs:
           python-version: "3.12"
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
-            git make diffutils mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils mingw-w64-x86_64-nasm
-            mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-zlib
+            git make diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-zlib
       - name: Build FFmpeg (LGPL)
         shell: msys2 {0}
         run: bash packaging/build_ffmpeg.sh "$RUNNER_TEMP/deps-build"
@@ -49,4 +54,41 @@ jobs:
           if ($p.ExitCode) { Get-Content "$HOME/thumb_embedder_error.log"; exit 1 }
           Get-ChildItem dist/thumb-embedder/_internal -Include *.dll, ff*.exe -Recurse | Select-Object Name, Length
           Get-ChildItem "$env:RUNNER_TEMP/deps-build/sources" | Select-Object Name, Length
-      # 配布物のアップロードはしない(公開の判断は別に行う)
+      - name: Pack app and sources
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:VERSION -notmatch '^V\d+\.\d+\.\d+$') { throw "版名は V1.0.0 の形にしてください" }
+          New-Item -ItemType Directory release | Out-Null
+          Compress-Archive -Path dist/thumb-embedder -DestinationPath "release/thumb-embedder-$env:VERSION-windows-x64.zip"
+          Copy-Item "$env:RUNNER_TEMP/deps-build/sources/*.tar.gz" release
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 1
+
+  # 書き込み権限はこのジョブだけに付ける。作るのは下書きまでで、公開は手で行う
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: >-
+          gh release create "$VERSION" release/* --draft --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA" --title "$VERSION"
+          --notes "実機確認前の下書きです。zip を展開して thumb-embedder.exe を実行します。tar.gz は同梱した FFmpeg などのソースです。"

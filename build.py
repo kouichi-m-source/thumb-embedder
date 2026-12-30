@@ -6,7 +6,9 @@ import PyInstaller.__main__
 
 # DLL を利用者が差し替えられるよう、1ファイルにまとめない
 args = ["thumb_embedder.py", "--onedir", "--windowed", "--noconfirm", "--name", "thumb-embedder",
-        "--hidden-import", "selftest"]
+        "--hidden-import", "selftest",
+        # 通信もハッシュ計算も使わないので OpenSSL を入れない
+        "--exclude-module", "ssl", "--exclude-module", "_ssl", "--exclude-module", "_hashlib"]
 for folder in ffpyplayer.dep_bins:
     for file in Path(folder).iterdir():
         if file.suffix.lower() == ".dll" or file.name.lower() in ("ffmpeg.exe", "ffprobe.exe"):

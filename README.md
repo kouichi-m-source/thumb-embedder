@@ -4,6 +4,8 @@
 
 ## 準備
 
+配布版の zip は、展開して `thumb-embedder.exe` を実行するだけで使えます。以下はソースから動かす場合の手順です。
+
 1. Python 3.12 以降
 2. [ffmpeg](https://ffmpeg.org/download.html)(`ffmpeg` と `ffprobe` に PATH を通す)
 3. 部品のインストール
@@ -40,5 +42,7 @@ python thumb_embedder.py
 
 ## ライセンス
 
-このリポジトリのソースコードは MIT License です。
-依存する ffpyplayer(LGPLv3)の Windows 版には GPLv3 の FFmpeg が同梱されています。これらを含めた実行ファイルを配布する場合は、GPLv3 の条件に従う必要があります。
+このリポジトリのソースコードは MIT License です。同梱部品のライセンスは入手方法で変わります。
+
+- 配布版の zip: LGPL 構成の FFmpeg を同梱しています。詳しくは [THIRD_PARTY.md](THIRD_PARTY.md) と zip 内の `licenses` フォルダを見てください
+- `pip install` で準備した場合: ffpyplayer の Windows 版には GPLv3 の FFmpeg が含まれます。この環境で作った実行ファイルを配る場合は、GPLv3 の条件に従う必要があります
