@@ -11,6 +11,7 @@ from PIL import Image, ImageTk
 import core
 
 VIEW_W, VIEW_H = 854, 480
+NOTICE_MS = 4000  # 保存の通知を出しておく時間
 
 
 def clock(seconds: float) -> str:
@@ -33,7 +34,9 @@ class PlayerWindow(tk.Toplevel):
         self.timer = None
         self.last_frame = time.monotonic()
         self.still_job = None
+        self.notice_job = None
         self.photo = None
+        self.notice_photo = None
         self.temp = tempfile.TemporaryDirectory()
 
         scale = min(VIEW_W / info["width"], VIEW_H / info["height"], 1.0)
@@ -52,6 +55,10 @@ class PlayerWindow(tk.Toplevel):
     def _build_ui(self) -> None:
         self.canvas = tk.Canvas(self, width=VIEW_W, height=VIEW_H, bg="black", highlightthickness=0)
         self.canvas.pack(padx=10, pady=(10, 4))
+
+        # 保存の通知。キャンバスは描き直すので、上に重ねる別の部品にする
+        self.notice = tk.Label(self, bg="#1f6f43", fg="white", justify="left", compound="left",
+                               padx=10, pady=8, wraplength=300)
 
         self.seekbar = ttk.Scale(self, from_=0, to=max(self.info["duration"], 0.001))
         self.seekbar.pack(fill="x", padx=10)
@@ -204,13 +211,34 @@ class PlayerWindow(tk.Toplevel):
             messagebox.showerror("保存できません", str(e), parent=self)
             return
         self.on_capture(out)
-        self.lbl_time.config(text=f"保存しました: {clock(self.position)}")
+        self._show_notice(out)
+
+    def _show_notice(self, saved: Path) -> None:
+        if self.notice_job:
+            self.after_cancel(self.notice_job)
+        try:
+            with Image.open(saved) as im:
+                im.thumbnail((96, 72))
+                self.notice_photo = ImageTk.PhotoImage(im)
+        except OSError:  # 小さな画像が作れなくても文字は出す
+            self.notice_photo = None
+        self.notice.config(
+            image=self.notice_photo or "",
+            text=f"  ✓ サムネイルを保存しました\n  {saved.name}\n  この動画の画像に設定しました",
+        )
+        self.notice.place(in_=self.canvas, relx=1.0, x=-10, y=10, anchor="ne")
+        self.notice.lift()
+        self.notice_job = self.after(NOTICE_MS, self._hide_notice)
+
+    def _hide_notice(self) -> None:
+        self.notice_job = None
+        self.notice.place_forget()
 
     def destroy(self) -> None:
-        for job in (self.timer, self.still_job):
+        for job in (self.timer, self.still_job, self.notice_job):
             if job:
                 self.after_cancel(job)
-        self.timer = self.still_job = None
+        self.timer = self.still_job = self.notice_job = None
         self.playing = False
         if getattr(self, "player", None):
             self.player.close_player()

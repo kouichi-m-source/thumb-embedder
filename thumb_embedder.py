@@ -1,4 +1,3 @@
-import csv
 import datetime
 import sys
 import threading
@@ -7,7 +6,9 @@ import traceback
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from core import check_attached_pic, embed_thumbnail, find_tool, match_images, output_names, same_path
+from core import (check_attached_pic, embed_thumbnail, find_tool, match_images, output_names, same_path,
+                  write_log)
+from picker import ImagePicker
 from player import PlayerWindow
 
 ERROR_LOG = Path.home() / "thumb_embedder_error.log"
@@ -183,29 +184,12 @@ class App(tk.Tk):
             messagebox.showinfo("候補なし", "この動画に一致する画像がありません。")
             return
 
-        win = tk.Toplevel(self)
-        win.title(f"画像を選択 - {row['video'].name}")
-        win.geometry("560x220")
-        win.transient(self)
-        win.grab_set()
-
-        ttk.Label(win, text="埋め込む画像を選んでください:").pack(anchor="w", padx=12, pady=(12, 4))
-        names = [p.name for p in row["candidates"]]
-        cb = ttk.Combobox(win, values=names, state="readonly", width=70)
-        cb.set(row["selected"].name if row["selected"] else names[0])
-        cb.pack(padx=12, pady=6)
-
-        def apply_choice() -> None:
-            chosen_name = cb.get()
-            for p in row["candidates"]:
-                if p.name == chosen_name:
-                    row["selected"] = p
-                    row["status"] = "OK（手動選択）"
-                    break
+        def chosen(path: Path) -> None:
+            row["selected"] = path
+            row["status"] = "OK（手動選択）"
             self._refresh_tree()
-            win.destroy()
 
-        ttk.Button(win, text="決定", command=apply_choice).pack(pady=12)
+        ImagePicker(self, row["video"], row["candidates"], row["selected"], chosen)
 
     def on_run(self) -> None:
         if self.running:
@@ -276,12 +260,7 @@ class App(tk.Tk):
 
             ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             log_path = out_dir / f"embed_log_{ts}.csv"
-            with log_path.open("w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.DictWriter(
-                    f, fieldnames=["video", "status", "image", "result", "attached_pic", "output"]
-                )
-                writer.writeheader()
-                writer.writerows(log_rows)
+            write_log(log_path, log_rows)
         except Exception as e:
             log_path, error = None, str(e)
         finally:

@@ -1,4 +1,5 @@
 """照合・埋め込み・コマ切り出し(画面に依存しない処理)。"""
+import csv
 import json
 import os
 import shutil
@@ -16,6 +17,9 @@ SPLIT_TOKEN = " - frame at "
 MP4_AUDIO = {"aac", "mp3", "ac3", "eac3", "alac"}
 # Windows の exe 版で ffmpeg の黒い画面が出ないようにする
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LOG_FIELDS = ["video", "status", "image", "result", "attached_pic", "output"]
+# Excel が数式とみなす先頭文字
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def find_tool(name: str) -> str | None:
@@ -228,3 +232,21 @@ def capture_path(image_dir: Path, video: Path, seconds: float) -> Path:
         path = image_dir / f"{base}_{n}.jpg"
         n += 1
     return path
+
+
+def image_label(image: Path, video: Path) -> str:
+    """画像選択画面の表示名。動画名と区切りを省き、時刻などの部分だけにする。"""
+    prefix = f"{video.stem}{SPLIT_TOKEN}"
+    return image.stem[len(prefix):] if image.stem.startswith(prefix) else image.name
+
+
+def csv_safe(value: str) -> str:
+    """ファイル名が Excel で数式として実行されないよう、先頭に ' を付ける。"""
+    return f"'{value}" if value.startswith(FORMULA_PREFIXES) else value
+
+
+def write_log(path: Path, rows: list[dict]) -> None:
+    with path.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+        writer.writeheader()
+        writer.writerows({key: csv_safe(value) for key, value in row.items()} for row in rows)
