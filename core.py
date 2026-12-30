@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,11 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def find_tool(name: str) -> str | None:
+    """配布版は同梱の exe を使い、なければ PATH から探す。"""
+    if getattr(sys, "frozen", False):
+        bundled = Path(sys._MEIPASS) / f"{name}.exe"
+        if bundled.is_file():
+            return str(bundled)
     return shutil.which(name)
 
 

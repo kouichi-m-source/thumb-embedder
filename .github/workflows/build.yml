@@ -1,0 +1,52 @@
+name: build
+on:
+  push:
+    branches: [main, lgpl-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git make diffutils mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-meson mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-zlib
+      - name: Build FFmpeg (LGPL)
+        shell: msys2 {0}
+        run: bash packaging/build_ffmpeg.sh "$RUNNER_TEMP/deps-build"
+      - name: Build ffpyplayer
+        shell: pwsh
+        run: ./packaging/build_player.ps1 -Work "$env:RUNNER_TEMP/deps-build"
+      - name: Test with our FFmpeg
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP\deps-build\ffmpeg\bin;$env:PATH"
+          (Get-Command ffmpeg).Source
+          ffmpeg -hide_banner -L | Select-String "Lesser"
+          if (-not (ffmpeg -hide_banner -decoders | Select-String "libdav1d")) { throw "dav1d がありません" }
+          python -m unittest discover -s tests -t . -v
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Build app and check it runs on its own
+        shell: pwsh
+        run: |
+          python build.py
+          Copy-Item -Recurse "$env:RUNNER_TEMP/deps-build/licenses" dist/thumb-embedder/licenses
+          Copy-Item LICENSE, THIRD_PARTY.md, README.md dist/thumb-embedder
+          $p = Start-Process dist/thumb-embedder/thumb-embedder.exe -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$HOME/thumb_embedder_error.log"; exit 1 }
+          Get-ChildItem dist/thumb-embedder/_internal -Include *.dll, ff*.exe -Recurse | Select-Object Name, Length
+          Get-ChildItem "$env:RUNNER_TEMP/deps-build/sources" | Select-Object Name, Length
+      # 配布物のアップロードはしない(公開の判断は別に行う)
