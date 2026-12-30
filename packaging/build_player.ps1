@@ -37,6 +37,8 @@ foreach ($word in "Microsoft Distributable Code", "Tcl", "Tk") {
     }
 }
 $dist = python -c "import importlib.metadata as m; print(m.distribution('pillow').locate_file(''))"
-Get-ChildItem "$dist/pillow-*.dist-info" -Recurse -Filter LICENSE* | Select-Object -First 1 |
+# -File がないと dist-info/licenses フォルダ自体が選ばれ、本文が入らない
+Get-ChildItem "$dist/pillow-*.dist-info" -Recurse -File -Filter LICENSE* | Select-Object -First 1 |
     Copy-Item -Destination licenses/Pillow.txt
+if (-not (Test-Path licenses/Pillow.txt -PathType Leaf)) { throw "Pillow のライセンスがありません" }
 Set-Location $root
