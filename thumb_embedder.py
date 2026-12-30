@@ -1,4 +1,6 @@
 import datetime
+import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -10,15 +12,21 @@ from core import (check_attached_pic, embed_thumbnail, find_tool, match_images, 
                   write_log)
 from picker import ImagePicker
 from player import PlayerWindow
+import settings
 
 ERROR_LOG = Path.home() / "thumb_embedder_error.log"
+# exe では展開先、ソースから動かすときは assets フォルダにある
+ICON = Path(sys._MEIPASS) / "icon.ico" if getattr(sys, "frozen", False) else Path(__file__).parent / "assets" / "icon.ico"
 
 
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("MP4 サムネイル一括埋め込みツール")
-        self.geometry("1020x640")
+        if sys.platform == "win32" and ICON.is_file():
+            self.iconbitmap(default=str(ICON))  # 再生画面などの子画面にも使われる
+        self.geometry("720x450")
+        self.minsize(720, 450)
 
         self.video_dir = tk.StringVar()
         self.image_dir = tk.StringVar()
@@ -28,7 +36,45 @@ class App(tk.Tk):
         self.running = False
 
         self._build_ui()
+        settings.ensure_default_dirs()
+        self._set_dirs(settings.load_dirs())
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._check_tools_on_start()
+
+    def _dir_vars(self) -> dict[str, tk.StringVar]:
+        return {"video": self.video_dir, "image": self.image_dir, "output": self.output_dir}
+
+    def _set_dirs(self, dirs: dict) -> None:
+        for key, var in self._dir_vars().items():
+            var.set(str(dirs[key]))
+
+    def _save_dirs(self) -> None:
+        settings.save_dirs({key: var.get().strip() for key, var in self._dir_vars().items()})
+
+    def on_reset_dirs(self) -> None:
+        if self.running:
+            return
+        settings.ensure_default_dirs()
+        self._set_dirs(settings.default_dirs())
+        self._save_dirs()
+
+    def on_close(self) -> None:
+        self._save_dirs()
+        self.destroy()
+
+    def open_folder(self, var: tk.StringVar) -> None:
+        text = var.get().strip()
+        # フォルダだけを開く(ファイル名が入っていても実行しない)
+        if not text or not Path(text).is_dir():
+            messagebox.showinfo("案内", "開けるフォルダがありません。参照で選んでください。")
+            return
+        try:
+            if sys.platform == "win32":
+                os.startfile(os.path.abspath(text))
+            else:
+                subprocess.Popen(["xdg-open", os.path.abspath(text)])
+        except OSError as e:
+            messagebox.showerror("開けません", str(e))
 
     def report_callback_exception(self, exc, value, tb) -> None:
         # exe / pythonw ではエラーが画面に出ないので、ファイルに残して知らせる
@@ -40,7 +86,7 @@ class App(tk.Tk):
         pad = {"padx": 8, "pady": 4}
 
         frm_paths = ttk.LabelFrame(self, text="フォルダ指定（元動画は変更しません）")
-        frm_paths.pack(fill="x", padx=10, pady=8)
+        frm_paths.pack(fill="x", padx=10, pady=(6, 4))
 
         self._add_dir_row(frm_paths, 0, "動画フォルダ", self.video_dir)
         self._add_dir_row(frm_paths, 1, "画像フォルダ", self.image_dir)
@@ -48,50 +94,63 @@ class App(tk.Tk):
 
         frm_opts = ttk.Frame(self)
         frm_opts.pack(fill="x", padx=10)
-
         ttk.Checkbutton(frm_opts, text="出力先に同名ファイルがあればスキップ", variable=self.skip_existing).pack(
             side="left", padx=4
         )
-        ttk.Button(frm_opts, text="1. 照合して確認", command=self.on_scan).pack(side="left", padx=6)
-        ttk.Button(frm_opts, text="選択行の画像を選ぶ", command=self.on_pick_image).pack(side="left", padx=6)
-        ttk.Button(frm_opts, text="再生して場面を選ぶ", command=self.on_play).pack(side="left", padx=6)
-        self.btn_run = ttk.Button(frm_opts, text="2. 埋め込み実行", command=self.on_run)
+        ttk.Button(frm_opts, text="規定に戻す", command=self.on_reset_dirs).pack(side="right", padx=6)
+
+        frm_actions = ttk.Frame(self)
+        frm_actions.pack(fill="x", padx=10, pady=(4, 0))
+        ttk.Button(frm_actions, text="1. 照合して確認", command=self.on_scan).pack(side="left", padx=4)
+        ttk.Button(frm_actions, text="選択行の画像を選ぶ", command=self.on_pick_image).pack(side="left", padx=4)
+        ttk.Button(frm_actions, text="再生して場面を選ぶ", command=self.on_play).pack(side="left", padx=4)
+        self.btn_run = ttk.Button(frm_actions, text="2. 埋め込み実行", command=self.on_run)
         self.btn_run.pack(side="right", padx=6)
 
-        cols = ("video", "status", "image", "result", "attached_pic")
-        self.tree = ttk.Treeview(self, columns=cols, show="headings", height=18)
-        self.tree.heading("video", text="動画ファイル")
-        self.tree.heading("status", text="照合")
-        self.tree.heading("image", text="選択中の画像")
-        self.tree.heading("result", text="処理結果")
-        self.tree.heading("attached_pic", text="attached_pic")
-
-        self.tree.column("video", width=280)
-        self.tree.column("status", width=80, anchor="center")
-        self.tree.column("image", width=360)
-        self.tree.column("result", width=160)
-        self.tree.column("attached_pic", width=100, anchor="center")
-        self.tree.pack(fill="both", expand=True, padx=10, pady=8)
-        self.tree.bind("<Double-1>", self._on_double_click)
-
+        # 窓を小さくしても隠れないよう、下の表示を一覧より先に配置する
         frm_status = ttk.Frame(self)
-        frm_status.pack(fill="x", padx=10, pady=(0, 10))
-
+        frm_status.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
         self.progress = ttk.Progressbar(frm_status, mode="determinate")
         self.progress.pack(fill="x", pady=(0, 4))
         self.lbl_status = ttk.Label(frm_status, text="準備完了")
         self.lbl_status.pack(anchor="w")
 
+        frm_tree = ttk.Frame(self)
+        frm_tree.pack(fill="both", expand=True, padx=10, pady=6)
+        frm_tree.rowconfigure(0, weight=1)
+        frm_tree.columnconfigure(0, weight=1)
+        columns = (
+            ("video", "動画ファイル", 210, "w"),
+            ("status", "照合", 100, "center"),
+            ("image", "選択中の画像", 260, "w"),
+            ("result", "処理結果", 150, "w"),
+            ("attached_pic", "attached_pic", 100, "center"),
+        )
+        self.tree = ttk.Treeview(frm_tree, columns=[c[0] for c in columns], show="headings", height=4)
+        for name, heading, width, anchor in columns:
+            self.tree.heading(name, text=heading)
+            self.tree.column(name, width=width, minwidth=width, anchor=anchor)
+        yscroll = ttk.Scrollbar(frm_tree, orient="vertical", command=self.tree.yview)
+        xscroll = ttk.Scrollbar(frm_tree, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        yscroll.grid(row=0, column=1, sticky="ns")
+        xscroll.grid(row=1, column=0, sticky="ew")
+        self.tree.bind("<Double-1>", self._on_double_click)
+
     def _add_dir_row(self, parent: ttk.LabelFrame, row: int, label: str, var: tk.StringVar) -> None:
-        ttk.Label(parent, text=label, width=14).grid(row=row, column=0, sticky="w", padx=8, pady=4)
-        ttk.Entry(parent, textvariable=var).grid(row=row, column=1, sticky="ew", padx=4, pady=4)
-        ttk.Button(parent, text="参照", command=lambda v=var: self._browse(v)).grid(row=row, column=2, padx=8, pady=4)
-        parent.columnconfigure(1, weight=1)
+        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(8, 4), pady=2)
+        ttk.Button(parent, text="フォルダを開く", command=lambda v=var: self.open_folder(v)).grid(
+            row=row, column=1, padx=4, pady=2)
+        ttk.Entry(parent, textvariable=var).grid(row=row, column=2, sticky="ew", padx=4, pady=2)
+        ttk.Button(parent, text="参照", command=lambda v=var: self._browse(v)).grid(row=row, column=3, padx=8, pady=2)
+        parent.columnconfigure(2, weight=1)
 
     def _browse(self, var: tk.StringVar) -> None:
         selected = filedialog.askdirectory(initialdir=var.get() or str(Path.home()))
         if selected:
             var.set(selected)
+            self._save_dirs()
 
     def _check_tools_on_start(self) -> None:
         missing = [t for t in ("ffmpeg", "ffprobe") if not find_tool(t)]
@@ -144,6 +203,7 @@ class App(tk.Tk):
             messagebox.showerror("入力エラー", "動画フォルダと画像フォルダを正しく指定してください。")
             return
 
+        self._save_dirs()
         self.rows = match_images(v_dir, i_dir)
         self._refresh_tree()
 
@@ -284,6 +344,9 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
+    if "--make-folders" in sys.argv:  # インストーラーが規定のフォルダを作るときに使う
+        settings.ensure_default_dirs()
+        sys.exit(0)
     if "--selftest" in sys.argv:  # ビルドした exe が単体で動くかの確認用
         from selftest import selftest
 
