@@ -36,9 +36,7 @@ foreach ($word in "Microsoft Distributable Code", "Tcl", "Tk") {
         throw "licenses/Python.txt に $word の記載がありません"
     }
 }
-$dist = python -c "import importlib.metadata as m; print(m.distribution('pillow').locate_file(''))"
-# -File がないと dist-info/licenses フォルダ自体が選ばれ、本文が入らない
-Get-ChildItem "$dist/pillow-*.dist-info" -Recurse -File -Filter LICENSE* | Select-Object -First 1 |
-    Copy-Item -Destination licenses/Pillow.txt
+# インストール記録(RECORD)に載っているファイルから取るので、同名のフォルダは選ばれない
+python -c "import importlib.metadata as m, shutil; shutil.copyfile(next(f for f in m.files('pillow') if f.name.upper().startswith('LICENSE')).locate(), 'licenses/Pillow.txt')"
 if (-not (Test-Path licenses/Pillow.txt -PathType Leaf)) { throw "Pillow のライセンスがありません" }
 Set-Location $root
