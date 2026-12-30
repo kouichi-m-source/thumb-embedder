@@ -1,6 +1,6 @@
 # 同梱している部品
 
-配布版(zip)には次の部品が入っています。ライセンス全文は `licenses` フォルダにあります。
+配布版(インストーラー)には次の部品が入っています。ライセンス全文は `licenses` フォルダにあります。
 
 | 部品 | ライセンス | ソース |
 |---|---|---|
@@ -13,7 +13,7 @@
 | Microsoft ランタイム(`VCRUNTIME140*.dll`、`ucrtbase.dll`、`api-ms-win-*.dll`) | Microsoft の再配布条件 | ソースは公開されていません |
 | Python / Pillow | PSF / MIT-CMU | https://www.python.org / https://github.com/python-pillow/Pillow |
 
-Tcl/Tk と Microsoft ランタイムの条件は `licenses/Python.txt` に含まれています。OpenSSL は同梱していません。
+Tcl/Tk と Microsoft ランタイムの条件は `licenses/Python.txt` に含まれています。OpenSSL は同梱していません。インストーラーは [Inno Setup](https://jrsoftware.org/isinfo.php) で作っています。
 
 使っている版は `packaging/versions.env`、ビルド手順は `packaging` フォルダと `.github/workflows/build.yml` にあります。
 `_internal` フォルダの DLL は、同じ版と互換性のあるものに差し替えられます。

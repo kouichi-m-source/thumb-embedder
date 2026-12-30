@@ -5,12 +5,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")  # 音声機器がない環境でも動かす
 
 from PIL import Image
 
 import core
+import settings
 
 FFMPEG = core.find_tool("ffmpeg")
 FFPROBE = core.find_tool("ffprobe")
@@ -191,6 +193,45 @@ class PickerTest(unittest.TestCase):
             picker.apply()
             self.assertEqual(chosen, [paths[0]])
             root.destroy()
+
+
+class SettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        patches = [mock.patch.object(settings, "videos_dir", lambda: self.dir / "Videos"),
+                   mock.patch.object(settings, "settings_file", lambda: self.dir / "conf" / "settings.json")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_defaults_and_remembered_folders(self):
+        settings.ensure_default_dirs()
+        root = self.dir / "Videos" / "thumb-embedder"
+        self.assertEqual(sorted(p.name for p in root.iterdir()), sorted(["動画", "画像", "出力"]))
+        self.assertEqual(settings.load_dirs()["video"], str(root / "動画"))
+        settings.save_dirs({"video": "D:/mine", "image": "", "output": "D:/out"})
+        loaded = settings.load_dirs()
+        self.assertEqual((loaded["video"], loaded["image"]), ("D:/mine", str(root / "画像")))
+        settings.settings_file().write_text("broken", encoding="utf-8")
+        self.assertEqual(settings.load_dirs()["video"], str(root / "動画"))
+
+    def test_window_fits_and_reset(self):
+        from thumb_embedder import App
+
+        settings.save_dirs({"video": "D:/mine", "image": "D:/mine", "output": "D:/mine"})
+        app = App()
+        self.addCleanup(app.destroy)
+        app.update()
+        self.assertEqual(app.video_dir.get(), "D:/mine")
+        app.on_reset_dirs()
+        self.assertEqual(app.output_dir.get(), str(settings.default_dirs()["output"]))
+        # 初期の大きさでも、下の表示と右端のボタンが窓の中にある
+        for widget in (app.lbl_status, app.btn_run, app.tree):
+            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(),
+                                 app.winfo_rooty() + app.winfo_height())
+            self.assertGreater(widget.winfo_height(), 1)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ on:
       version:
         description: 下書きリリースの版名(main で実行したときだけ作る)
         required: true
-        default: V1.0.0
+        default: V1.1.0
 permissions:
   contents: read
 jobs:
@@ -54,16 +54,37 @@ jobs:
           if ($p.ExitCode) { Get-Content "$HOME/thumb_embedder_error.log"; exit 1 }
           Get-ChildItem dist/thumb-embedder/_internal -Include *.dll, ff*.exe -Recurse | Select-Object Name, Length
           Get-ChildItem "$env:RUNNER_TEMP/deps-build/sources" | Select-Object Name, Length
-      - name: Pack app and sources
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      - name: Build installer
         shell: pwsh
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version || 'V0.0.0' }}
         run: |
           if ($env:VERSION -notmatch '^V\d+\.\d+\.\d+$') { throw "版名は V1.0.0 の形にしてください" }
+          function Find-Iscc { Get-Item "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          if (-not (Find-Iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          $iscc = Find-Iscc
           New-Item -ItemType Directory release | Out-Null
-          Compress-Archive -Path dist/thumb-embedder -DestinationPath "release/thumb-embedder-$env:VERSION-windows-x64.zip"
+          & $iscc.FullName "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\dist\thumb-embedder" "/DOutputDir=$PWD\release" packaging\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
           Copy-Item "$env:RUNNER_TEMP/deps-build/sources/*.tar.gz" release
+      - name: Install, check, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-Item release/*-setup.exe
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "インストールに失敗: $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\thumb-embedder"
+          $p = Start-Process "$app\thumb-embedder.exe" -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content "$HOME/thumb_embedder_error.log"; exit 1 }
+          $lnk = "$([Environment]::GetFolderPath('Programs'))\thumb-embedder.lnk"
+          if (-not (Test-Path $lnk)) { throw "スタートメニューに登録されていません" }
+          $data = "$([Environment]::GetFolderPath('MyVideos'))\thumb-embedder"
+          foreach ($n in '動画', '画像', '出力') { if (-not (Test-Path "$data\$n")) { throw "規定のフォルダがありません: $n" } }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\thumb-embedder.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$app\thumb-embedder.exe") { throw "アンインストールできていません" }
+          if (Test-Path $lnk) { throw "スタートメニューに残っています" }
+          if (-not (Test-Path "$data\動画")) { throw "利用者のフォルダが消えています" }
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
@@ -88,7 +109,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: >-
-          gh release create "$VERSION" release/* --draft --repo "$GITHUB_REPOSITORY"
-          --target "$GITHUB_SHA" --title "$VERSION"
-          --notes "実機確認前の下書きです。zip を展開して thumb-embedder.exe を実行します。tar.gz は同梱した FFmpeg などのソースです。"
+        run: |
+          cat > notes.md <<EOF
+          ## 使い方
+          下の Assets から \`thumb-embedder-$VERSION-setup.exe\` をダウンロードして実行します。管理者権限は不要です。インストール後はスタートメニューの thumb-embedder から起動します。
+
+          ## フォルダ
+          「ビデオ」の中の \`thumb-embedder\` に「動画」「画像」「出力」ができます。参照で別の場所も選べます。
+
+          ## 扱い方
+          - 配るときは setup.exe を1つ渡し、このリリースページも伝えてください
+          - やめるときは Windows の「アプリ」からアンインストールします。「ビデオ」の中のファイルは残ります
+          - 署名していないため「Windows によって PC が保護されました」と出ることがあります。このページから入手したものであれば「詳細情報」→「実行」で進めます
+
+          ## ソース(tar.gz)
+          同梱した FFmpeg、ffpyplayer、dav1d のソースです。アプリを使うだけならダウンロードは不要です。
+          EOF
+          gh release create "$VERSION" release/* --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
