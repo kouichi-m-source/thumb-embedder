@@ -17,6 +17,7 @@ Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\thumb-embedder.exe
 WizardStyle=modern
+SetupIconFile=..\assets\icon.ico
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"

@@ -15,12 +15,16 @@ from player import PlayerWindow
 import settings
 
 ERROR_LOG = Path.home() / "thumb_embedder_error.log"
+# exe では展開先、ソースから動かすときは assets フォルダにある
+ICON = Path(sys._MEIPASS) / "icon.ico" if getattr(sys, "frozen", False) else Path(__file__).parent / "assets" / "icon.ico"
 
 
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("MP4 サムネイル一括埋め込みツール")
+        if sys.platform == "win32" and ICON.is_file():
+            self.iconbitmap(default=str(ICON))  # 再生画面などの子画面にも使われる
         self.geometry("720x450")
         self.minsize(720, 450)
 
