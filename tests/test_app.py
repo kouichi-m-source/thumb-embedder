@@ -1,3 +1,4 @@
+import csv
 import os
 import subprocess
 import tempfile
@@ -87,6 +88,21 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(row["selected"], path)
         self.assertNotEqual(core.capture_path(self.dir, self.video, 1.5), path)
 
+    def test_image_label(self):
+        video = Path("movie.mp4")
+        self.assertEqual(core.image_label(Path("movie - frame at 1m23s456.jpg"), video), "1m23s456")
+        self.assertEqual(core.image_label(Path("other.jpg"), video), "other.jpg")
+
+    def test_log_does_not_start_formulas(self):
+        row = dict.fromkeys(core.LOG_FIELDS, "ok")
+        row["video"] = "=1+1.mp4"
+        row["image"] = "-a.jpg"
+        path = self.dir / "log.csv"
+        core.write_log(path, [row])
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            saved = next(csv.DictReader(f))
+        self.assertEqual((saved["video"], saved["image"], saved["result"]), ("'=1+1.mp4", "'-a.jpg", "ok"))
+
     def test_rotated_video(self):
         rotated = self.dir / "rotated.mp4"
         make("-display_rotation", "90", "-i", self.video, "-c", "copy", rotated)
@@ -131,6 +147,11 @@ class PlayerTest(unittest.TestCase):
             window.step(2.0)
             window.capture()
             self.assertTrue(saved and saved[0].exists())
+            root.update()
+            self.assertTrue(window.notice.winfo_ismapped())
+            self.assertIn(saved[0].name, window.notice.cget("text"))
+            wait(4.5)
+            self.assertFalse(window.notice.winfo_ismapped())
             target = window.position
             window.toggle()  # 再開
             wait(1.0)
@@ -144,6 +165,31 @@ class PlayerTest(unittest.TestCase):
             wait(1.0)
             self.assertLess(window.position, 2.0)
             window.destroy()
+            root.destroy()
+
+
+class PickerTest(unittest.TestCase):
+    def test_shows_candidates_and_returns_choice(self):
+        import tkinter as tk
+
+        from picker import ImagePicker
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            video = folder / "v.mp4"
+            paths = [folder / f"v - frame at {n}.jpg" for n in range(3)]
+            for path in paths[:2]:
+                Image.new("RGB", (320, 240), "red").save(path)
+            paths[2].write_bytes(b"broken")  # 壊れた画像があっても開ける
+            root = tk.Tk()
+            chosen = []
+            picker = ImagePicker(root, video, paths, paths[1], chosen.append)
+            root.update()
+            self.assertEqual(len(picker.cells), 3)
+            self.assertEqual(picker.index, 1)
+            picker.select(0)
+            picker.apply()
+            self.assertEqual(chosen, [paths[0]])
             root.destroy()
 
 
