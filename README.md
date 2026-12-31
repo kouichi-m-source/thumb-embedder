@@ -1,5 +1,7 @@
 # thumb-embedder
 
+<img src="assets/icon.png" alt="thumb-embedder のアイコン" width="128">
+
 動画ファイルにサムネイル画像をまとめて埋め込む Windows 向けツールです。再生しながら場面を選んで、サムネイル画像を作ることもできます。
 
 ## 準備
