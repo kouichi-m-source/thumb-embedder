@@ -96,6 +96,9 @@ def icon(name: str, color: str, size: int = 22) -> Image.Image:
         line((5, 18), (10, 13), (14, 17), (16, 15), (19, 18))
     elif name == "play":
         line((8, 5), (19, 12), (8, 19), (8, 5))
+    elif name == "pause":
+        for x in (7, 14):
+            draw.rounded_rectangle((x * k, 5 * k, (x + 3) * k, 19 * k), k, fill=color)
     elif name == "reset":
         draw.arc((4 * k, 4 * k, 20 * k, 20 * k), 228, 180, fill=color, width=width)
         line((4, 4), (4, 9), (9, 9))
@@ -205,12 +208,19 @@ class Button(Piece):
             ("<ButtonRelease-1>", self._release),
             ("<FocusIn>", lambda _e: self._change(focused=True)),
             ("<FocusOut>", lambda _e: self._change(focused=False)),
-            ("<space>", lambda _e: self.invoke()),
-            ("<Return>", lambda _e: self.invoke()),
+            ("<space>", self._key),
+            ("<Return>", self._key),
         ):
             self.bind(sequence, handler)
 
+    def _key(self, _event) -> str:
+        self.invoke()
+        return "break"  # 窓側のスペースや Enter の操作を重ねて動かさない
+
     def config(self, cnf=None, **options):
+        if "icon_name" in options:
+            self.icon_name = options.pop("icon_name")
+            self.draw()
         if "state" in options:
             self.enabled = str(options.pop("state")) != "disabled"
             self.draw()
@@ -274,6 +284,62 @@ class Button(Piece):
         else:
             self.create_text(w // 2, 1 + bh // 2, text=self.text, font=self.font,
                              fill=ink if self.enabled else MIST)
+
+
+class Slider(Piece):
+    """つまみ付きのバー。再生位置は1コマごとに動くので、つまみと塗りだけを描き直す。"""
+
+    KNOB = 16
+
+    def __init__(self, parent, from_: float = 0.0, to: float = 1.0, value: float = 0.0, command=None) -> None:
+        super().__init__(parent, cursor="hand2")
+        self.from_, self.to, self.value, self.command = from_, to, value, command
+        self.fill = self.fill_photo = None
+        if command:
+            for sequence in ("<Button-1>", "<B1-Motion>"):
+                self.bind(sequence, self._drag)
+
+    def value_at(self, x: int) -> float:
+        ratio = min(1.0, max(0.0, (x - self.KNOB / 2) / max(1, self.box[0] - self.KNOB)))
+        return self.from_ + ratio * (self.to - self.from_)
+
+    def get(self) -> float:
+        return self.value
+
+    def set(self, value: float) -> None:
+        self.value = min(self.to, max(self.from_, float(value)))
+        self._move()
+
+    def _drag(self, event) -> None:
+        self.set(self.value_at(event.x))
+        self.command(self.value)
+
+    def draw(self) -> None:
+        if self.base is None:
+            return
+        w, h = self.box
+        image = self.base.copy()
+        dark = (*_rgb(MIDNIGHT), 255)
+        image.alpha_composite(pill(w, 8, 4, [(0, dark), (1, dark)], (255, 255, 255, 64), highlight=0), (0, h // 2 - 4))
+        self.fill = pill(w, 8, 4, [(0, (255, 255, 255, 255)), (1, (159, 207, 203, 255))], (255, 255, 255, 90))
+        self._show(image)
+        self.create_image(0, h // 2 - 4, anchor="nw", tags="fill")
+        size = self.KNOB
+        self.knob_photo = ImageTk.PhotoImage(pill(size, size, size // 2,
+            [(0, (255, 255, 255, 255)), (1, (217, 228, 226, 255))], (255, 255, 255, 255)))
+        self.create_image(0, h // 2 - size // 2, image=self.knob_photo, anchor="nw", tags="knob")
+        self._move()
+
+    def _move(self) -> None:
+        if self.fill is None:
+            return
+        w, h = self.box
+        span = self.to - self.from_
+        ratio = (self.value - self.from_) / span if span else 0.0
+        left = round(ratio * (w - self.KNOB))
+        self.fill_photo = ImageTk.PhotoImage(self.fill.crop((0, 0, left + self.KNOB // 2, 8)))
+        self.itemconfig("fill", image=self.fill_photo)
+        self.coords("knob", left, h // 2 - self.KNOB // 2)
 
 
 class Check(Piece):

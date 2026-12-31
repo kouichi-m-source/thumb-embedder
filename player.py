@@ -3,14 +3,17 @@ import tempfile
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
 from ffpyplayer.player import MediaPlayer
 from PIL import Image, ImageTk
 
 import core
+import glass
 
 VIEW_W, VIEW_H = 854, 480
+WIN_W, WIN_H = 890, 610
+SCREEN = "#06222A"  # 映像の周りの余白
 NOTICE_MS = 4000  # 保存の通知を出しておく時間
 
 
@@ -53,33 +56,43 @@ class PlayerWindow(tk.Toplevel):
         self._tick()
 
     def _build_ui(self) -> None:
-        self.canvas = tk.Canvas(self, width=VIEW_W, height=VIEW_H, bg="black", highlightthickness=0)
-        self.canvas.pack(padx=10, pady=(10, 4))
+        """映像と操作部を、それぞれガラス板に載せる。"""
+        self.resizable(False, False)
+        self.configure(bg=glass.DEEP)
+        back = glass.background(WIN_W, WIN_H, [(10, 10, 870, 496), (10, 516, 870, 84)], [])
+        self.back_photo = ImageTk.PhotoImage(back)
+        backdrop = tk.Canvas(self, width=WIN_W, height=WIN_H, highlightthickness=0, bd=0)
+        backdrop.create_image(0, 0, image=self.back_photo, anchor="nw")
+        backdrop.pack()
+
+        self.canvas = tk.Canvas(self, bg=SCREEN, highlightthickness=0)
+        self.canvas.place(x=18, y=18, width=VIEW_W, height=VIEW_H)
 
         # 保存の通知。キャンバスは描き直すので、上に重ねる別の部品にする
-        self.notice = tk.Label(self, bg="#1f6f43", fg="white", justify="left", compound="left",
-                               padx=10, pady=8, wraplength=300)
+        self.notice = tk.Label(self, bg="#EEF2F0", fg=glass.MIDNIGHT, justify="left", compound="left",
+                               font=glass.FONT, padx=10, pady=8, wraplength=300, highlightthickness=1,
+                               highlightbackground="#FFFFFF")
 
-        self.seekbar = ttk.Scale(self, from_=0, to=max(self.info["duration"], 0.001))
-        self.seekbar.pack(fill="x", padx=10)
+        self.seekbar = glass.Slider(self, from_=0, to=max(self.info["duration"], 0.001))
+        self.seekbar.place_on(back, 22, 524, 846, 18)
         self.seekbar.bind("<Button-1>", self._drag)
         self.seekbar.bind("<B1-Motion>", self._drag)
         self.seekbar.bind("<ButtonRelease-1>", self._drop)
 
-        bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=10, pady=8)
-        self.btn_play = ttk.Button(bar, text="停止", width=8, command=self.toggle)
-        self.btn_play.pack(side="left")
+        # 作った順が Tab キーの移動順になる
+        self.btn_play = glass.Button(self, "", self.toggle, icon_name="pause", diameter=44)
+        self.btn_play.place_on(back, 22, 546, 48, 50)
         frame = self.info["frame"]
-        for label, delta in (("−5秒", -5), ("−1コマ", -frame), ("+1コマ", frame), ("+5秒", 5)):
-            ttk.Button(bar, text=label, width=8, command=lambda d=delta: self.step(d)).pack(side="left", padx=2)
-        self.lbl_time = ttk.Label(bar, text="")
-        self.lbl_time.pack(side="left", padx=10)
-        ttk.Button(bar, text="この場面をサムネイルにする", command=self.capture).pack(side="right")
-        volume = ttk.Scale(bar, from_=0, to=1, value=0.8, length=100,
-                           command=lambda v: self.player.set_volume(float(v)))
-        volume.pack(side="right", padx=(2, 12))
-        ttk.Label(bar, text="音量").pack(side="right")
+        steps = (("−5秒", -5), ("−1コマ", -frame), ("+1コマ", frame), ("+5秒", 5))
+        for i, (label, delta) in enumerate(steps):
+            glass.Button(self, label, lambda d=delta: self.step(d)).place_on(back, 82 + i * 62, 555, 58, 31)
+        self.lbl_time = glass.Label(self, "")
+        self.lbl_time.place_on(back, 342, 558, 164, 26)
+        self.btn_capture = glass.Button(self, "この場面をサムネイルにする", self.capture, light=True, font=glass.FONT)
+        self.btn_capture.place_on(back, 650, 549, 220, 43)
+        glass.Label(self, "音量", glass.FONT_SMALL, glass.MIST).place_on(back, 514, 558, 30, 26)
+        self.volume = glass.Slider(self, value=0.8, command=lambda v: self.player.set_volume(v))
+        self.volume.place_on(back, 548, 562, 90, 18)
 
         self.bind("<space>", lambda _e: self.toggle())
         self.bind("<Left>", lambda _e: self.step(-self.info["frame"]))
@@ -126,7 +139,7 @@ class PlayerWindow(tk.Toplevel):
 
     def _set_playing(self, playing: bool) -> None:
         self.playing = playing
-        self.btn_play.config(text="停止" if playing else "再生")
+        self.btn_play.config(icon_name="pause" if playing else "play")
         if self.timer:
             self.after_cancel(self.timer)
             self.timer = None
@@ -168,8 +181,7 @@ class PlayerWindow(tk.Toplevel):
 
     def _drag(self, event) -> str:
         self.dragging = True
-        ratio = min(1.0, max(0.0, event.x / max(1, self.seekbar.winfo_width())))
-        self.seekbar.set(ratio * self.info["duration"])
+        self.seekbar.set(self.seekbar.value_at(event.x))
         return "break"
 
     def _drop(self, _event) -> str:
