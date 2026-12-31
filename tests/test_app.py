@@ -233,6 +233,31 @@ class SettingsTest(unittest.TestCase):
                                  app.winfo_rooty() + app.winfo_height())
             self.assertGreater(widget.winfo_height(), 1)
 
+    def test_glass_controls(self):
+        from thumb_embedder import App
+
+        app = App()
+        self.addCleanup(app.destroy)
+        app.update()
+        before = app.skip_existing.get()
+        app.check_skip.invoke()
+        self.assertNotEqual(app.skip_existing.get(), before)
+        calls = []
+        app.btn_run.command = lambda: calls.append(1)
+        app.btn_run.config(state="disabled")
+        app.btn_run.invoke()
+        app.btn_run.config(state="normal")
+        app.btn_run.invoke()
+        self.assertEqual(calls, [1])
+        with mock.patch("thumb_embedder.messagebox.showinfo") as info:
+            app.btn_help.invoke()
+        self.assertIn("照合", info.call_args.args[1])
+        app.geometry("900x600")
+        for _ in range(20):
+            app.update()
+            app.after(10)
+        self.assertEqual(app._size, (app.winfo_width(), app.winfo_height()))
+
 
 if __name__ == "__main__":
     unittest.main()
